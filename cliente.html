@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <title>Tres en Raya</title>
+  <style>
+    body {
+      font-family: 'Times New Roman', Times, serif;
+      text-align: center;
+    }
+    #tablero {
+      display: grid;
+      grid-template-columns: repeat(3, 100px);
+      grid-template-rows: repeat(3, 100px);
+      gap: 5px;
+      margin: 20px auto;
+      width: max-content;
+    }
+    .casilla {
+      background-color: #f0f0f0;
+      font-size: 2em;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      border: 2px solid black;
+    }
+    .casilla.ocupada {
+      background-color: #C1CC9D;
+      cursor: default;
+    }
+    #mensajes {
+      margin-top: 20px;
+      min-height: 2em;
+    }
+
+    /* Botón de reinicio */
+    #reiniciar {
+      margin-top: 20px;
+      padding: 10px 20px;
+      font-size: 1.2em;
+      cursor: pointer;
+      display: none;
+    }
+    
+  </style>
+
+
+</head>
+
+
+
+<body>
+
+<h1><img src="images/titulo.png" style="height:200px;"/></h1>
+
+
+
+<div>
+    Servidor: <input id="servidor" value="localhost">
+    <button id="botonconectar" onclick="conectar()">Conectar</button>
+</div>
+
+
+
+<!--nombre jugador-->
+<div id="registro">
+  <input type="text" id="nombre" placeholder="Tu nombre" />
+  <button onclick="enviarNombre()">Entrar</button>
+</div>
+
+
+<div id="tablero"></div>
+
+
+<div id="mensajes"></div>
+
+
+<button id="reiniciar" onclick="reiniciarJuego()">Reiniciar Partida</button>
+
+
+<!---------------->
+
+
+<script>
+  let socket; // Variable global del WebSocket
+  let miIndice = null;        // 0-1
+  let miNombre = "";
+  let turnoActual = 0;        
+  let casillas = [];          
+  let juegoActivo = false;    // si la partida está en juego
+  let miSimbolo = "";         // x-o, se enseña tb cuandoo la alert del inicio de partida
+  var tablero = document.getElementById("tablero");
+  var mensajes = document.getElementById("mensajes");
+  var botonReiniciar = document.getElementById("reiniciar");
+
+  // tablero
+  for (let i = 0; i < 9; i++) {
+    var celda = document.createElement("div");
+    celda.classList.add("casilla");
+    celda.dataset.index = i;
+    celda.addEventListener("click", () => jugar(i));
+    tablero.appendChild(celda);
+    casillas.push(celda);
+  }
+
+  // msgs
+  function mostrarMensaje(texto) {
+    mensajes.textContent = texto;
+  }
+
+  // conexion con server
+  function conectar() {
+    var servidor = document.getElementById("servidor").value.trim();
+    if (!servidor) {
+      alert("Introduce una dirección de servidor.");
+      return;
+    }
+
+    // ws
+    socket = new WebSocket("ws://" + servidor + ":8080");
+    mostrarMensaje("Conectando a " + servidor + "...");
+
+    socket.addEventListener("open", () => {
+      mostrarMensaje("Conectado al servidor.");
+      document.getElementById("botonConectar").style.display = "none";
+    });
+
+    socket.addEventListener("error", () => {
+      mostrarMensaje("Error al conectar.");
+      alert("No se pudo conectar al servidor.");
+    });
+
+    configurarEventosSocket();
+  }
+
+  
+  function configurarEventosSocket() {
+    socket.addEventListener("message", (event) => {
+      var data = JSON.parse(event.data);
+
+      switch (data.tipo) { 
+        case "info":
+          mostrarMensaje(data.mensaje);
+          break;
+
+        case "inicio": //msg al empezar la partida, informar de x-o
+          mostrarMensaje(data.mensaje);
+          miSimbolo = miIndice === 0 ? "X" : "O";
+          alert(`¡Empieza la partida!\nTu símbolo es: ${miSimbolo}`);
+          juegoActivo = true;
+          break;
+
+        case "error":
+          alert(data.mensaje);
+          mostrarMensaje(data.mensaje);
+          break;
+
+        case "jugada":
+          var jugador = data.jugador;
+          var celda = casillas[data.casilla];
+
+          var img = document.createElement("img");
+          img.src = jugador === 0 ? "images/x.png" : "images/o.png";
+          img.alt = jugador === 0 ? "X" : "O";
+          img.style.width = "80%";
+          img.style.height = "80%";
+          celda.appendChild(img);
+
+          celda.classList.add("ocupada");
+          break;
+
+        case "turno":
+          mostrarMensaje(data.mensaje);
+          turnoActual = data.mensaje.includes(miNombre) ? miIndice : 1 - miIndice;
+          break;
+
+        case "fin":
+          mostrarMensaje(data.resultado);
+          juegoActivo = false;
+          botonReiniciar.style.display = "block";
+          break;
+      }
+    });
+
+    // jugador 0-1?
+    socket.addEventListener("message", function identificarJugador(event) {
+      var data = JSON.parse(event.data);
+      if (data.tipo === "info" && data.mensaje.includes("Eres el jugador")) {
+        miIndice = data.mensaje.includes("1") ? 0 : 1;
+        socket.removeEventListener("message", identificarJugador);
+      }
+    });
+  }
+
+  // mandar nombre a servidor
+  function enviarNombre() {
+    var inputNombre = document.getElementById("nombre");
+    miNombre = inputNombre.value.trim();
+    if (miNombre) {
+      socket.send(miNombre);
+      document.getElementById("registro").style.display = "none";
+    }
+  }
+
+  // mandar jugada a sercver
+  function jugar(casilla) {
+    if (!juegoActivo) return;
+
+    if (turnoActual !== miIndice) {
+      mostrarMensaje("No es tu turno.");
+      return;
+    }
+
+    var celda = casillas[casilla];
+    if (celda.textContent !== "" || celda.querySelector("img")) {
+      mostrarMensaje("Casilla ya ocupada.");
+      return;
+    }
+
+    socket.send(JSON.stringify({ tipo: "jugada", casilla }));
+  }
+
+  
+  function reiniciarJuego() {
+    // limpiar casillas
+    casillas.forEach(celda => {
+      celda.innerHTML = "";
+      celda.classList.remove("ocupada");
+    });
+
+    // reiniciar estado
+    turnoActual = 0;
+    juegoActivo = true;
+    botonReiniciar.style.display = "none";
+
+    alert(`¡Partida nueva!\nTu símbolo es: ${miSimbolo}`);
+    mostrarMensaje("Esperando turno...");
+
+    // informar al servidor
+    socket.send(JSON.stringify({ tipo: "reiniciar" }));
+  }
+</script>
+
+
+</body>
+</html>
